@@ -39,49 +39,64 @@ DATASET_NAME = "table_structure"
 JSONL_NAME = "table_structure.jsonl"
 STATUSES = {"todo", "done", "skipped"}
 
-# ---------------------------------------------------------------- テキスト消去 (easyocr)
+# ---------------------------------------------------------------- テキスト消去 (ndlocr-lite)
 
-_ocr_reader = None
+_ndlocr_detector = None
+
+# 白塗り対象のクラスインデックス (ndl.yaml より)
+# 0:text_block 1:line_main 2:line_caption 3:line_ad 4:line_note
+# 5:line_note_tochu 10:block_rubi 14:block_eng 16:line_title
+_ERASE_CLASSES = {0, 1, 2, 3, 4, 5, 10, 14, 16}
 
 
-def _get_ocr_reader():
-    global _ocr_reader
-    if _ocr_reader is None:
-        try:
-            import easyocr
-        except ImportError:
-            raise ImportError(
-                "easyocr が必要です: pip install easyocr\n"
-                "初回実行時にモデルが自動ダウンロードされます（約500MB）"
-            )
-        print("OCRモデルを初期化中...", file=sys.stderr, flush=True)
-        _ocr_reader = easyocr.Reader(["ja", "en"], verbose=False)
-    return _ocr_reader
+def _get_ndlocr_detector():
+    global _ndlocr_detector
+    if _ndlocr_detector is not None:
+        return _ndlocr_detector
+    try:
+        import importlib.util
+        import deim as _deim_mod
+        import model_download as _mdl
+    except ImportError:
+        raise ImportError(
+            "ndlocr-lite が必要です: pip install ndlocr-lite\n"
+            "初回実行時にモデルが自動ダウンロードされます（約90MB）"
+        )
+    spec = importlib.util.find_spec("deim")
+    base_dir = Path(spec.origin).parent if (spec and spec.origin) else Path()
+    det_filename, det_hash = _mdl.MODELS["det_weights"]
+    det_path = _mdl.get_model_path(det_filename, det_hash, base_dir / "model")
+    print("NDLOCRモデルを初期化中...", file=sys.stderr, flush=True)
+    _ndlocr_detector = _deim_mod.DEIM(
+        model_path=str(det_path),
+        class_mapping_path=str(base_dir / "config" / "ndl.yaml"),
+        score_threshold=0.2,
+        conf_threshold=0.25,
+        iou_threshold=0.2,
+        device="cpu",
+    )
+    return _ndlocr_detector
 
 
 def erase_text(src: Path, dst: Path):
-    """元画像のテキスト領域をOCRで検出して白塗りし dst に保存する。"""
+    """元画像のテキスト領域をNDLOCRで検出して白塗りし dst に保存する。"""
     try:
         import numpy as np
         from PIL import Image, ImageDraw
     except ImportError:
         raise ImportError("Pillow と numpy が必要です: pip install Pillow numpy")
 
-    reader = _get_ocr_reader()
+    detector = _get_ndlocr_detector()
     img = Image.open(src).convert("RGB")
-    results = reader.readtext(np.array(img), paragraph=False)
+    detections = detector.detect(np.array(img))
 
     draw = ImageDraw.Draw(img)
-    for bbox, _text, conf in results:
-        if conf < 0.1:
+    for det in detections:
+        if det.get("class_index") not in _ERASE_CLASSES:
             continue
-        xs = [int(p[0]) for p in bbox]
-        ys = [int(p[1]) for p in bbox]
+        x1, y1, x2, y2 = det["box"]
         pad = 2
-        draw.rectangle(
-            [min(xs) - pad, min(ys) - pad, max(xs) + pad, max(ys) + pad],
-            fill="white",
-        )
+        draw.rectangle([int(x1) - pad, int(y1) - pad, int(x2) + pad, int(y2) + pad], fill="white")
 
     dst.parent.mkdir(parents=True, exist_ok=True)
     img.save(dst)

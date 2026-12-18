@@ -1,3 +1,5 @@
+# capture-vlmへのアノテーションツールは新たにdataset_annotatorを採用．このプログラムは使用してはならない．
+
 # 表構造アノテーションツール
 
 表画像を左に表示し、右のExcel風グリッドで **文字を含まない表構造（白紙の表）** を作るWebアプリです。
@@ -73,7 +75,9 @@ python app.py --images /path/to/table_images --out /path/to/dataset --erase-text
 ブラウザ上の「テキスト消去実行」ボタンをクリックします。
 
 > **注意:**
-> - 初回実行時に easyocr のモデルが自動ダウンロードされます（約500MB）
+> - OCRエンジンに [ndlocr-lite](https://github.com/ndl-lab/ndlocr-lite) を使用します（国立国会図書館製の日本語OCR）
+> - 初回実行時に DEIM 検出モデルが自動ダウンロードされます（約90MB）
+> - easyocr（約500MB）より軽量で、PyTorch不要（onnxruntime で動作）
 > - 画像数が多い場合は数分かかります
 > - `images_no_text/` に既に存在する画像はスキップされます（再実行時も安全）
 
